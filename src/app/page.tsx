@@ -11,7 +11,6 @@ import {
   Plus,
   Receipt,
   ShoppingCart,
-  TrendingUp,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useApp } from "@/components/AppContext";
@@ -30,7 +29,6 @@ interface DashboardData {
   metrics: {
     todaySales: number;
     todayTxCount: number;
-    todayProfit?: number;
     totalProducts: number;
     totalStockQty: number;
     lowStockCount: number;
@@ -46,6 +44,7 @@ interface DashboardData {
     sellprice: number;
     buyprice?: number;
     photourl: string;
+    locationphotourl?: string;
   }>;
   recentTransactions: Array<{
     id: number;
@@ -172,9 +171,9 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Metrics Grid 2-3 Kolom (Anti-Tumpuk Vertikal) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="rounded-2xl bg-surface border border-line p-3.5 sm:p-4 shadow-sm hover:border-accent/60">
+        {/* Metrics Grid 3 Kolom (Bersih tanpa Laba Kotor Hari Ini) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+          <div className="col-span-2 sm:col-span-1 rounded-2xl bg-surface border border-line p-3.5 sm:p-4 shadow-sm hover:border-accent/60">
             <div className="flex items-center justify-between text-muted mb-2">
               <span className="text-[11px] sm:text-xs font-semibold">
                 Penjualan Hari Ini
@@ -188,38 +187,6 @@ export default function DashboardPage() {
               {m?.todayTxCount || 0} nota hari ini
             </div>
           </div>
-
-          {isAdmin ? (
-            <div className="rounded-2xl bg-surface border border-line p-3.5 sm:p-4 shadow-sm hover:border-accent/60">
-              <div className="flex items-center justify-between text-muted mb-2">
-                <span className="text-[11px] sm:text-xs font-semibold">
-                  Laba Kotor Hari Ini
-                </span>
-                <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              </div>
-              <div className="text-base sm:text-xl font-extrabold font-mono text-emerald-700 dark:text-emerald-400">
-                {loading ? "..." : formatRupiah(m?.todayProfit || 0)}
-              </div>
-              <div className="text-[11px] text-muted mt-1">
-                Khusus tampilan Admin
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-surface border border-line p-3.5 sm:p-4 shadow-sm hover:border-accent/60">
-              <div className="flex items-center justify-between text-muted mb-2">
-                <span className="text-[11px] sm:text-xs font-semibold">
-                  Transaksi Hari Ini
-                </span>
-                <Receipt className="w-4 h-4 text-accent" />
-              </div>
-              <div className="text-base sm:text-xl font-extrabold font-mono">
-                {loading ? "..." : `${m?.todayTxCount || 0} Nota`}
-              </div>
-              <div className="text-[11px] text-muted mt-1">
-                Tercatat real-time
-              </div>
-            </div>
-          )}
 
           <div className="rounded-2xl bg-surface border border-line p-3.5 sm:p-4 shadow-sm hover:border-accent/60">
             <div className="flex items-center justify-between text-muted mb-2">
@@ -264,7 +231,6 @@ export default function DashboardPage() {
 
         {/* Dua Panel Bawah: Barang Menipis & Transaksi Terakhir */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Barang Menipis */}
           <div className="lg:col-span-7 rounded-2xl bg-surface border border-line overflow-hidden shadow-sm">
             <div className="px-4 py-3 border-b border-line flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-sm">
@@ -341,7 +307,6 @@ export default function DashboardPage() {
             )}
           </div>
 
-          {/* Transaksi Terakhir */}
           <div className="lg:col-span-5 rounded-2xl bg-surface border border-line overflow-hidden shadow-sm">
             <div className="px-4 py-3 border-b border-line flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-sm">

@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
 
     if (barcodeExact) {
       const res = await pool.query(
-        `SELECT id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, updatedat
+        `SELECT id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, locationphotourl, updatedat
          FROM products
          WHERE LOWER(barcode) = LOWER($1)
          LIMIT 1`,
@@ -39,7 +39,10 @@ export async function GET(req: NextRequest) {
     const lowStock = searchParams.get("lowstock") === "true";
     const sort = sanitizeString(searchParams.get("sort"), 20) || "name";
     const page = Math.max(1, sanitizeInt(searchParams.get("page"), 1));
-    const limit = Math.min(100, Math.max(1, sanitizeInt(searchParams.get("limit"), 24)));
+    const limit = Math.min(
+      100,
+      Math.max(1, sanitizeInt(searchParams.get("limit"), 24))
+    );
     const offset = (page - 1) * limit;
 
     const conditions: string[] = [];
@@ -76,8 +79,8 @@ export async function GET(req: NextRequest) {
 
     const dataParams = [...params, limit, offset];
     const selectCols = isAdmin
-      ? `id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, updatedat, createdat`
-      : `id, barcode, name, category, unit, sellprice, stock, minstock, photourl, updatedat, createdat`;
+      ? `id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, locationphotourl, updatedat, createdat`
+      : `id, barcode, name, category, unit, sellprice, stock, minstock, photourl, locationphotourl, updatedat, createdat`;
 
     const dataSql = `
       SELECT ${selectCols}
@@ -110,13 +113,14 @@ export async function POST(req: NextRequest) {
 
     let barcode = sanitizeString(body.barcode, 80);
     const name = sanitizeString(body.name, 160);
-    const category = sanitizeString(body.category, 80) || "Sparepart";
+    const category = sanitizeString(body.category, 80) || "Sparepart Lainnya";
     const unit = sanitizeString(body.unit, 30) || "Pcs";
     const buyprice = Math.max(0, sanitizeInt(body.buyprice, 0));
     const sellprice = Math.max(0, sanitizeInt(body.sellprice, 0));
     const stock = Math.max(0, sanitizeInt(body.stock, 0));
     const minstock = Math.max(0, sanitizeInt(body.minstock, 5));
     const photourl = sanitizeString(body.photourl, 500);
+    const locationphotourl = sanitizeString(body.locationphotourl, 500);
     const supplier = sanitizeString(body.supplier, 120);
     const notes = sanitizeString(body.notes, 300);
 
@@ -149,16 +153,27 @@ export async function POST(req: NextRequest) {
         );
         if (dupRes.rows.length > 0) {
           throw new Error(
-            `Kode/Barcode "${barcode}" sudah dipakai oleh barang "${dupRes.rows[0].name}". Gunakan menu Tambah Stok jika ingin menambah jumlahnya.`
+            `Kode/Barcode "${barcode}" sudah dipakai oleh barang "${dupRes.rows[0].name}". Gunakan menu + Stok jika ingin menambah jumlahnya.`
           );
         }
       }
 
       const insertRes = await client.query(
-        `INSERT INTO products (barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, updatedat, createdat`,
-        [barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl]
+        `INSERT INTO products (barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, locationphotourl)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, locationphotourl, updatedat, createdat`,
+        [
+          barcode,
+          name,
+          category,
+          unit,
+          buyprice,
+          sellprice,
+          stock,
+          minstock,
+          photourl,
+          locationphotourl,
+        ]
       );
 
       const newProduct = insertRes.rows[0];

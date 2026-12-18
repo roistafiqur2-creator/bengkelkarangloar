@@ -20,13 +20,17 @@ export async function PATCH(
     const body = await req.json();
     const barcode = sanitizeString(body.barcode, 80);
     const name = sanitizeString(body.name, 160);
-    const category = sanitizeString(body.category, 80) || "Sparepart";
+    const category = sanitizeString(body.category, 80) || "Sparepart Lainnya";
     const unit = sanitizeString(body.unit, 30) || "Pcs";
     const buyprice = Math.max(0, sanitizeInt(body.buyprice, 0));
     const sellprice = Math.max(0, sanitizeInt(body.sellprice, 0));
     const minstock = Math.max(0, sanitizeInt(body.minstock, 5));
     const photourl =
-      typeof body.photourl === "string" ? sanitizeString(body.photourl, 500) : undefined;
+      typeof body.photourl === "string" ? sanitizeString(body.photourl, 500) : "";
+    const locationphotourl =
+      typeof body.locationphotourl === "string"
+        ? sanitizeString(body.locationphotourl, 500)
+        : "";
 
     if (!name || !barcode) {
       return NextResponse.json(
@@ -47,23 +51,25 @@ export async function PATCH(
       );
     }
 
-    const updateSql =
-      photourl !== undefined
-        ? `UPDATE products
-           SET barcode = $1, name = $2, category = $3, unit = $4, buyprice = $5, sellprice = $6, minstock = $7, photourl = $8, updatedat = NOW()
-           WHERE id = $9
-           RETURNING id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, updatedat`
-        : `UPDATE products
-           SET barcode = $1, name = $2, category = $3, unit = $4, buyprice = $5, sellprice = $6, minstock = $7, updatedat = NOW()
-           WHERE id = $8
-           RETURNING id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, updatedat`;
+    const res = await pool.query(
+      `UPDATE products
+       SET barcode = $1, name = $2, category = $3, unit = $4, buyprice = $5, sellprice = $6, minstock = $7, photourl = $8, locationphotourl = $9, updatedat = NOW()
+       WHERE id = $10
+       RETURNING id, barcode, name, category, unit, buyprice, sellprice, stock, minstock, photourl, locationphotourl, updatedat`,
+      [
+        barcode,
+        name,
+        category,
+        unit,
+        buyprice,
+        sellprice,
+        minstock,
+        photourl,
+        locationphotourl,
+        productId,
+      ]
+    );
 
-    const params =
-      photourl !== undefined
-        ? [barcode, name, category, unit, buyprice, sellprice, minstock, photourl, productId]
-        : [barcode, name, category, unit, buyprice, sellprice, minstock, productId];
-
-    const res = await pool.query(updateSql, params);
     if (res.rows.length === 0) {
       return NextResponse.json({ error: "Barang tidak ditemukan." }, { status: 404 });
     }

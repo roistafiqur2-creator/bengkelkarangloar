@@ -12,6 +12,7 @@ export interface SessionUser {
 }
 
 export const SESSION_COOKIE_NAME = "kl_session";
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 hari
 
 function getSecretKey(): Uint8Array {
   const secret =
@@ -26,18 +27,40 @@ export async function createSessionToken(user: SessionUser): Promise<string> {
     username: user.username,
     fullname: user.fullname,
     role: user.role,
+    purpose: "session",
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime("30d")
+    .sign(getSecretKey());
+}
+
+export async function createDeviceQuickToken(user: SessionUser): Promise<string> {
+  return new SignJWT({
+    id: user.id,
+    username: user.username,
+    fullname: user.fullname,
+    role: user.role,
+    purpose: "device_quick_login",
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("90d")
     .sign(getSecretKey());
 }
 
 export async function verifySessionToken(
-  token: string
+  token: string,
+  expectedPurpose: "session" | "device_quick_login" = "session"
 ): Promise<SessionUser | null> {
   try {
     const { payload } = await jwtVerify(token, getSecretKey());
+    if (
+      expectedPurpose === "device_quick_login" &&
+      payload.purpose !== "device_quick_login"
+    ) {
+      return null;
+    }
     if (
       typeof payload.id === "number" &&
       typeof payload.username === "string" &&
@@ -57,13 +80,22 @@ export async function verifySessionToken(
   }
 }
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+/**
+ * Verifikasi sesi langsung dari cookie JWT HS256 (0ms tanpa round-trip ke database
+ * pada setiap request halaman). Pemeriksaan database tetap dilakukan saat login
+ * dan pada aksi manajemen akun Admin.
+ */
+export async function getSessionUser(verifyInDb = false): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
 
-  const parsed = await verifySessionToken(token);
+  const parsed = await verifySessionToken(token, "session");
   if (!parsed) return null;
+
+  if (!verifyInDb) {
+    return parsed;
+  }
 
   await ensureSchema();
   const pool = getPool();
@@ -92,7 +124,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 export async function requireSession(
   requiredRole?: UserRole
 ): Promise<SessionUser> {
-  const user = await getSessionUser();
+  const user = await getSessionUser(false);
   if (!user) {
     throw new AuthError("Sesi berakhir, silakan login ulang.", 401);
   }

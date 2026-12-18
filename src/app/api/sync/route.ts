@@ -22,7 +22,9 @@ export async function GET() {
 
     const row = res.rows[0];
     return NextResponse.json({
-      version: `${row?.pmax || 0}-${row?.tmax || 0}-${row?.smax || 0}`,
+      p: row?.pmax || "0",
+      t: row?.tmax || "0",
+      s: row?.smax || "0",
     });
   } catch (err) {
     return handleApiError(err);

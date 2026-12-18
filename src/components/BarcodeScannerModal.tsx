@@ -2,34 +2,13 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Camera, X } from "lucide-react";
+import { playScannerBeep } from "@/lib/use-hid-scanner";
 
 interface BarcodeScannerModalProps {
   open: boolean;
   onClose: () => void;
   onScan: (code: string) => void;
   title?: string;
-}
-
-function playBeep() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = 1200;
-    gain.gain.value = 0.08;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.09);
-  } catch {
-    // ignore audio errors
-  }
 }
 
 export function BarcodeScannerModal({
@@ -54,22 +33,49 @@ export function BarcodeScannerModal({
 
     const startScanner = async () => {
       try {
-        const { Html5Qrcode } = await import("html5-qrcode");
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import(
+          "html5-qrcode"
+        );
         if (cancelled) return;
-        const scanner = new Html5Qrcode("kl-camera-scanner-box");
+
+        // Aktifkan BarcodeDetector bawaan Chrome Android & dukung semua barcode 1D produk + QR
+        const scanner = new Html5Qrcode("kl-camera-scanner-box", {
+          verbose: false,
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.QR_CODE,
+          ],
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true,
+          },
+        });
         scannerInstance = scanner;
 
         await scanner.start(
           { facingMode: "environment" },
           {
-            fps: 12,
-            qrbox: { width: 250, height: 150 },
-            aspectRatio: 1.333,
+            fps: 15,
+            qrbox: (viewfinderWidth, viewfinderHeight) => {
+              const w = Math.min(300, Math.floor(viewfinderWidth * 0.85));
+              const h = Math.min(160, Math.floor(viewfinderHeight * 0.55));
+              return { width: Math.max(180, w), height: Math.max(110, h) };
+            },
+            videoConstraints: {
+              facingMode: "environment",
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
           },
           (decodedText) => {
             if (handledRef.current || cancelled) return;
             handledRef.current = true;
-            playBeep();
+            playScannerBeep();
             const code = decodedText.trim();
             scanner
               .stop()
@@ -110,7 +116,7 @@ export function BarcodeScannerModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
       <div className="w-full max-w-md bg-surface border border-line rounded-2xl overflow-hidden shadow-2xl">
         <div className="flex items-center justify-between px-4 py-3 border-b border-line">
           <div className="flex items-center gap-2 font-bold text-sm">
@@ -134,11 +140,11 @@ export function BarcodeScannerModal({
           ) : (
             <div
               id="kl-camera-scanner-box"
-              className="w-full rounded-xl overflow-hidden bg-black min-h-[240px]"
+              className="w-full rounded-xl overflow-hidden bg-black min-h-[250px]"
             />
           )}
           <p className="text-xs text-muted text-center">
-            Arahkan kotak kamera ke garis barcode atau QR pada kemasan barang.
+            Posisikan garis barcode kemasan di dalam kotak terang dengan jarak ±15 cm agar fokus kamera tajam.
           </p>
         </div>
       </div>

@@ -175,13 +175,17 @@ ZONA BAWAH: MASTER CONTEXT & LOGIKA SISTEM TERKINI (LIVING CONTEXT)
 ================================================================================
 
 - **Status Arsitektur & Lingkungan Aktif:** Terimplementasi penuh pada **Next.js 15 (App Router + TypeScript + Tailwind CSS)**, siap deploy manual ke **Neon + GitHub + Vercel**. Dilengkapi PWA (`manifest.json` + `sw.js` + ikon dari `logo bengkel.jpeg`) dan jembatan Google Apps Script (`gdrive-bridge.gs`).
-- **Skema Kolom Database Terkini:** `users`, `products`, `stockin`, `transactions`, `transactionitems`, `settings` (tanpa karakter `_`). Auto-migrasi aman dijalankan otomatis saat koneksi awal melalui `src/lib/db.ts` dan terdokumentasi di `schema.sql`.
+- **Skema Kolom Database Terkini:** `users`, `products` (termasuk `photourl` & `locationphotourl`), `stockin`, `transactions`, `transactionitems`, `settings` (tanpa karakter `_`). Auto-migrasi ringan via `src/lib/db.ts` + HTTP fetch pool (`neonConfig.poolQueryViaFetch = true`).
 - **Logika Bisnis & Formula Hitung Berlaku:**
-  - Laba per transaksi (khusus Admin) = `totalamount - totalcost` (dihitung di server, disembunyikan di API untuk peran `kasir`).
+  - Autentikasi: Sesi cookie 30 hari + Login 1-Klik perangkat tersimpan (`/api/auth/quick-login`) tanpa menampilkan akun bawaan di halaman login; verifikasi JWT HS256 lokal di `requireSession()` untuk respon 0ms.
+  - Dashboard: 3 kartu metrik bersih (Penjualan Hari Ini, Total Jenis Barang, Barang Menipis) tanpa kartu Laba Kotor Hari Ini.
+  - Kasir & Data Barang: Filter per kategori, pendengar alat scanner HID otomatis (`useHidScanner`), kamera HD + native `BarcodeDetector` (EAN-13/Code-128/QR), serta modal perbesaran Foto Produk & Foto Tempat Penyimpanan (`PhotoPreviewModal`).
+  - Form Barang Baru: Kategori & Satuan dropdown baku (`catalog-presets.ts`), input angka bebas hapus `0`, pencegah submit `Enter` saat scan barcode, dan upload 2 foto ke Google Drive (Produk + Tempat Penyimpanan).
   - Penomoran otomatis berbasis `MAX + 1`: `TRX-YYYYMMDD-XXX` (Penjualan), `IN-YYYYMMDD-XXX` (Stok Masuk), `BRG-YYYYMM-XXX` (Barcode internal).
   - Status Stok Menipis: `stock <= minstock`.
   - Cetak Struk Thermal 58mm: Web Bluetooth ESC/POS langsung (`src/lib/thermal-printer.ts`) + cadangan Print/PDF 58mm & Share teks WhatsApp.
-  - Performa & Real-time: Client-side In-Memory Cache + Optimistic UI (`src/lib/client-cache.ts`) + Sync polling ringan (`/api/sync`).
+  - Performa & Real-time: Client-side In-Memory Cache + Optimistic UI (`src/lib/client-cache.ts`) + Sync selektif (`/api/sync`).
 - **Log Pembaruan Resmi:**
   - `2026-12-18`: Penyusunan Blueprint awal `prd.md` berdasarkan hasil wawancara ZettBOT Jalur A.
   - `2026-12-18`: Implementasi penuh seluruh halaman, API Neon PostgreSQL, dual barcode scanner, printer thermal 58mm Bluetooth, jembatan upload foto Google Drive, tema terang/gelap selaras logo, serta PWA installable.
+  - `2026-12-18`: Revisi 8 poin (login 30 hari + 1-klik tanpa teks akun bawaan, hapus kartu laba kotor di dashboard, filter kategori di kasir + scan HID otomatis + kamera HD BarcodeDetector, upload & zoom foto produk + tempat penyimpanan, pilihan dropdown kategori & satuan, fix input angka 0, hapus menu Barang Datang dari bar navigasi, dan optimasi performa DB/HTTP + JWT 0ms).

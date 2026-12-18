@@ -14,12 +14,10 @@ export async function GET() {
       await Promise.all([
         pool.query<{
           todaysales: string;
-          todaycost: string;
           todaytxcount: string;
         }>(`
           SELECT
             COALESCE(SUM(totalamount), 0)::text AS todaysales,
-            COALESCE(SUM(totalcost), 0)::text AS todaycost,
             COUNT(*)::text AS todaytxcount
           FROM transactions
           WHERE (createdat AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date
@@ -46,8 +44,9 @@ export async function GET() {
           sellprice: number;
           buyprice: number;
           photourl: string;
+          locationphotourl: string;
         }>(`
-          SELECT id, barcode, name, category, unit, stock, minstock, sellprice, buyprice, photourl
+          SELECT id, barcode, name, category, unit, stock, minstock, sellprice, buyprice, photourl, locationphotourl
           FROM products
           WHERE stock <= minstock
           ORDER BY stock ASC, name ASC
@@ -69,7 +68,6 @@ export async function GET() {
       ]);
 
     const todaySales = Number(todayRes.rows[0]?.todaysales || "0");
-    const todayCost = Number(todayRes.rows[0]?.todaycost || "0");
     const todayTxCount = Number(todayRes.rows[0]?.todaytxcount || "0");
 
     const lowStockItems = lowStockRes.rows.map((item) => ({
@@ -82,6 +80,7 @@ export async function GET() {
       minstock: item.minstock,
       sellprice: item.sellprice,
       photourl: item.photourl,
+      locationphotourl: item.locationphotourl,
       ...(isAdmin ? { buyprice: item.buyprice } : {}),
     }));
 
@@ -89,7 +88,6 @@ export async function GET() {
       metrics: {
         todaySales,
         todayTxCount,
-        ...(isAdmin ? { todayProfit: todaySales - todayCost } : {}),
         totalProducts: Number(productStatRes.rows[0]?.totalproducts || "0"),
         totalStockQty: Number(productStatRes.rows[0]?.totalstockqty || "0"),
         lowStockCount: Number(productStatRes.rows[0]?.lowstockcount || "0"),

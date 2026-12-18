@@ -46,18 +46,55 @@ interface AppContextValue {
   lastSyncedAt: number;
 }
 
+const USER_CACHE_KEY = "kl_user_snapshot";
 const AppContext = createContext<AppContextValue | null>(null);
 
+function readCachedUser(): ClientUser | null {
+  try {
+    const raw = localStorage.getItem(USER_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.id === "number" &&
+      typeof parsed.username === "string" &&
+      (parsed.role === "admin" || parsed.role === "kasir")
+    ) {
+      return parsed as ClientUser;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUser(u: ClientUser | null) {
+  try {
+    if (u) {
+      localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
+    } else {
+      localStorage.removeItem(USER_CACHE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<ClientUser | null>(null);
+  const [user, setUserState] = useState<ClientUser | null>(null);
   const [authLoaded, setAuthLoaded] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>("light");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number>(Date.now());
-  const syncVersionRef = useRef<string>("");
+  const syncVersionRef = useRef<{ p: string; t: string; s: string } | null>(null);
   const toastCounterRef = useRef<number>(1);
+
+  const setUser = useCallback((u: ClientUser | null) => {
+    setUserState(u);
+    writeCachedUser(u);
+  }, []);
 
   const showToast = useCallback(
     (message: string, type: "success" | "error" | "info" = "info") => {
@@ -65,7 +102,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3600);
+      }, 3200);
     },
     []
   );
@@ -81,18 +118,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUser(data.user || null);
       return data.user || null;
     } catch {
-      setUser(null);
       return null;
     } finally {
       setAuthLoaded(true);
     }
-  }, []);
+  }, [setUser]);
 
+  // Render instan dari snapshot lokal dulu (0ms) lalu verifikasi ke server di belakang
   useEffect(() => {
+    const cached = readCachedUser();
+    if (cached) {
+      setUserState(cached);
+      setAuthLoaded(true);
+    }
     refreshUser();
   }, [refreshUser]);
 
-  // Tema awal & sinkronisasi kelas `dark`
   useEffect(() => {
     const isDark = document.documentElement.classList.contains("dark");
     setTheme(isDark ? "dark" : "light");
@@ -109,13 +150,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         localStorage.setItem("kl_theme", next);
       } catch {
-        // ignore storage error
+        // ignore
       }
       return next;
     });
   }, []);
 
-  // PWA Service Worker & Install Prompt
   useEffect(() => {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -152,7 +192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLastSyncedAt(Date.now());
   }, []);
 
-  // Smart Real-Time Sync antar perangkat (HP & Komputer) setiap 8 detik saat tab aktif
+  // Smart Selective Real-Time Sync setiap 15 detik saat tab aktif
   useEffect(() => {
     if (!user) return;
     let active = true;
@@ -162,14 +202,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch("/api/sync", { cache: "no-store" });
         if (!res.ok) return;
-        const data = await res.json();
-        const ver = String(data.version || "");
-        if (ver && syncVersionRef.current && syncVersionRef.current !== ver) {
-          syncVersionRef.current = ver;
-          invalidateCache();
+        const next: { p: string; t: string; s: string } = await res.json();
+        const prev = syncVersionRef.current;
+
+        if (!prev) {
+          syncVersionRef.current = next;
+          return;
+        }
+
+        const changedPrefixes: string[] = [];
+        if (prev.p !== next.p) {
+          changedPrefixes.push("products", "categories", "dashboard");
+        }
+        if (prev.t !== next.t) {
+          changedPrefixes.push("transactions", "dashboard", "products");
+        }
+        if (prev.s !== next.s) {
+          changedPrefixes.push("stockin", "dashboard", "products");
+        }
+
+        if (changedPrefixes.length > 0) {
+          syncVersionRef.current = next;
+          invalidateCache(Array.from(new Set(changedPrefixes)));
           setLastSyncedAt(Date.now());
-        } else if (ver && !syncVersionRef.current) {
-          syncVersionRef.current = ver;
         }
       } catch {
         // silent network hiccup
@@ -177,7 +232,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
 
     checkSync();
-    const timer = setInterval(checkSync, 8000);
+    const timer = setInterval(checkSync, 15000);
     return () => {
       active = false;
       clearInterval(timer);
@@ -202,7 +257,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     >
       {children}
 
-      {/* Custom Toast Container (Anti-Browser Alert) */}
       <div
         aria-live="polite"
         className="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-[90vw] sm:max-w-sm pointer-events-none"

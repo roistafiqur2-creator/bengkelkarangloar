@@ -1,33 +1,40 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Bluetooth,
   Camera,
+  CheckCircle2,
+  Eye,
   Minus,
   Package,
   Plus,
   Search,
   ShoppingCart,
   Trash2,
-  CheckCircle2,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useApp } from "@/components/AppContext";
 import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
 import { ReceiptModal } from "@/components/ReceiptModal";
 import {
+  PhotoPreviewModal,
+  PhotoPreviewTarget,
+} from "@/components/PhotoPreviewModal";
+import {
   getCached,
   invalidateCache,
   setCached,
   subscribeCacheInvalidation,
 } from "@/lib/client-cache";
+import { mergeCategoryOptions } from "@/lib/catalog-presets";
 import { formatRupiah } from "@/lib/format";
 import {
   connectBluetoothPrinter,
   getConnectedPrinterName,
   ReceiptPrintPayload,
 } from "@/lib/thermal-printer";
+import { useHidScanner } from "@/lib/use-hid-scanner";
 
 interface PosProduct {
   id: number;
@@ -39,6 +46,7 @@ interface PosProduct {
   stock: number;
   minstock: number;
   photourl: string;
+  locationphotourl?: string;
 }
 
 interface CartItem {
@@ -50,67 +58,104 @@ export default function KasirPage() {
   const { user, showToast, lastSyncedAt } = useApp();
 
   const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("ALL");
+  const [categories, setCategories] = useState<string[]>(
+    () => getCached<string[]>("categories") || []
+  );
+
   const [products, setProducts] = useState<PosProduct[]>(() => {
-    return getCached<PosProduct[]>("products:pos:init") || [];
+    return getCached<PosProduct[]>("products:pos:ALL:init") || [];
   });
   const [loadingProducts, setLoadingProducts] = useState(
-    () => !getCached("products:pos:init")
+    () => !getCached("products:pos:ALL:init")
   );
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<"TUNAI" | "QRIS" | "TRANSFER">("TUNAI");
+  const [paymentMethod, setPaymentMethod] = useState<
+    "TUNAI" | "QRIS" | "TRANSFER"
+  >("TUNAI");
   const [paidAmount, setPaidAmount] = useState<string>("");
   const [processingCheckout, setProcessingCheckout] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptPrintPayload | null>(null);
+  const [photoPreviewTarget, setPhotoPreviewTarget] =
+    useState<PhotoPreviewTarget | null>(null);
   const [printerName, setPrinterName] = useState<string | null>(() =>
     getConnectedPrinterName()
   );
 
-  // Buffer untuk Hardware Barcode Scanner HID (seperti Indomaret)
-  const hidBufferRef = useRef<string>("");
-  const hidLastKeyTimeRef = useRef<number>(0);
-
-  const loadProducts = useCallback(async (query: string, force = false) => {
-    const cacheKey = `products:pos:${query.trim().toLowerCase() || "init"}`;
-    if (!force) {
-      const cached = getCached<PosProduct[]>(cacheKey);
-      if (cached) {
-        setProducts(cached);
-        setLoadingProducts(false);
-        return;
-      }
+  const loadCategories = useCallback(async () => {
+    const cached = getCached<string[]>("categories");
+    if (cached) {
+      setCategories(cached);
+      return;
     }
-
     try {
-      const res = await fetch(
-        `/api/products?q=${encodeURIComponent(query)}&limit=30&sort=name`,
-        { cache: "no-store" }
-      );
+      const res = await fetch("/api/products/categories");
       if (!res.ok) return;
       const json = await res.json();
-      const items: PosProduct[] = json.items || [];
-      setCached(cacheKey, items);
-      setProducts(items);
+      const list = json.categories || [];
+      setCached("categories", list);
+      setCategories(list);
     } catch {
-      // keep stale list on hiccup
-    } finally {
-      setLoadingProducts(false);
+      // ignore
     }
   }, []);
+
+  const loadProducts = useCallback(
+    async (query: string, cat: string, force = false) => {
+      const cacheKey = `products:pos:${cat}:${query.trim().toLowerCase() || "init"}`;
+      if (!force) {
+        const cached = getCached<PosProduct[]>(cacheKey);
+        if (cached) {
+          setProducts(cached);
+          setLoadingProducts(false);
+          return;
+        }
+      }
+
+      try {
+        const params = new URLSearchParams({
+          q: query.trim(),
+          category: cat,
+          limit: "36",
+          sort: "name",
+        });
+        const res = await fetch(`/api/products?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        const items: PosProduct[] = json.items || [];
+        setCached(cacheKey, items);
+        setProducts(items);
+      } catch {
+        // keep stale list on hiccup
+      } finally {
+        setLoadingProducts(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!user) return;
+    loadCategories();
+  }, [user, lastSyncedAt, loadCategories]);
 
   useEffect(() => {
     if (!user) return;
     const timer = setTimeout(() => {
-      loadProducts(search);
-    }, 160);
+      loadProducts(search, category);
+    }, 100);
     return () => clearTimeout(timer);
-  }, [user, search, lastSyncedAt, loadProducts]);
+  }, [user, search, category, lastSyncedAt, loadProducts]);
 
   useEffect(() => {
     return subscribeCacheInvalidation(() => {
-      loadProducts(search, true);
+      loadProducts(search, category, true);
+      loadCategories();
     });
-  }, [search, loadProducts]);
+  }, [search, category, loadProducts, loadCategories]);
 
   const addToCart = useCallback(
     (product: PosProduct) => {
@@ -142,6 +187,7 @@ export default function KasirPage() {
     async (rawCode: string) => {
       const code = rawCode.trim();
       if (!code) return;
+      setSearch("");
 
       // Cek dulu di daftar produk lokal agar 0ms instan!
       const localMatch = products.find(
@@ -160,7 +206,10 @@ export default function KasirPage() {
         );
         const json = await res.json();
         if (!res.ok || !json.item) {
-          showToast(`Barang dengan barcode "${code}" tidak ditemukan.`, "error");
+          showToast(
+            `Barang dengan barcode "${code}" tidak ditemukan.`,
+            "error"
+          );
           return;
         }
         addToCart(json.item);
@@ -172,52 +221,11 @@ export default function KasirPage() {
     [products, addToCart, showToast]
   );
 
-  // Global Listener untuk Alat Scanner Kasir (USB/Bluetooth Keyboard HID)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (scannerOpen || receipt) return;
-      const target = e.target as HTMLElement | null;
-      const isInputFocused =
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT");
-
-      // Jika fokus sedang di kotak input lain (misal input nominal bayar), biarkan kecuali input pencarian barcode
-      const isBarcodeBox = target?.id === "kl-pos-search";
-      if (isInputFocused && !isBarcodeBox) return;
-
-      const now = Date.now();
-      if (e.key === "Enter") {
-        if (isBarcodeBox && search.trim()) {
-          e.preventDefault();
-          const code = search.trim();
-          setSearch("");
-          handleBarcodeScanned(code);
-          hidBufferRef.current = "";
-          return;
-        }
-        if (hidBufferRef.current.length >= 3) {
-          e.preventDefault();
-          const code = hidBufferRef.current;
-          hidBufferRef.current = "";
-          handleBarcodeScanned(code);
-        }
-        return;
-      }
-
-      if (!isInputFocused && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
-        if (now - hidLastKeyTimeRef.current > 120) {
-          hidBufferRef.current = "";
-        }
-        hidBufferRef.current += e.key;
-        hidLastKeyTimeRef.current = now;
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [scannerOpen, receipt, search, handleBarcodeScanned]);
+  useHidScanner({
+    enabled: !scannerOpen && !receipt && !photoPreviewTarget,
+    targetInputId: "kl-pos-search",
+    onScan: handleBarcodeScanned,
+  });
 
   const updateCartQty = (productId: number, delta: number) => {
     setCart((prev) =>
@@ -289,7 +297,6 @@ export default function KasirPage() {
         throw new Error(data.error || "Transaksi gagal diproses.");
       }
 
-      // Optimistic UI: kurangi stok lokal langsung agar terasa 0 detik
       const soldMap = new Map(cart.map((c) => [c.product.id, c.qty]));
       setProducts((prev) =>
         prev.map((p) =>
@@ -319,17 +326,18 @@ export default function KasirPage() {
     }
   };
 
+  const categoryTabs = mergeCategoryOptions(categories);
+
   return (
     <AppShell>
       <div className="space-y-4">
-        {/* Header Bar Kasir */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
               Kasir Bengkel
             </h1>
             <p className="text-xs text-muted">
-              Siap scan alat scanner kasir (USB/Bluetooth) maupun kamera HP.
+              Scan alat scanner kasir otomatis masuk keranjang, atau cari per kategori.
             </p>
           </div>
           <button
@@ -349,7 +357,7 @@ export default function KasirPage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Kiri: Pencarian, Scanner & Katalog Cepat */}
+          {/* Kiri: Pencarian, Filter Kategori, Scanner & Katalog Cepat */}
           <div className="lg:col-span-7 space-y-3">
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -373,27 +381,63 @@ export default function KasirPage() {
               </button>
             </div>
 
+            {/* Filter Per Kategori */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => setCategory("ALL")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 border ${
+                  category === "ALL"
+                    ? "bg-brand text-brand-fg border-brand"
+                    : "bg-surface border-line text-muted hover:text-ink"
+                }`}
+              >
+                Semua
+              </button>
+              {categoryTabs.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategory(cat)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 border ${
+                    category === cat
+                      ? "bg-brand text-brand-fg border-brand"
+                      : "bg-surface border-line text-muted hover:text-ink"
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
             {loadingProducts ? (
               <div className="rounded-2xl bg-surface border border-line p-8 text-center text-sm text-muted">
                 Memuat daftar barang...
               </div>
             ) : products.length === 0 ? (
               <div className="rounded-2xl bg-surface border border-line p-8 text-center text-sm text-muted">
-                Barang tidak ditemukan. Coba kata kunci lain.
+                Barang tidak ditemukan. Coba kata kunci atau kategori lain.
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {products.map((p) => {
                   const outOfStock = p.stock <= 0;
                   const lowStock = p.stock > 0 && p.stock <= p.minstock;
+                  const hasAnyPhoto = Boolean(p.photourl || p.locationphotourl);
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
-                      disabled={outOfStock}
-                      onClick={() => addToCart(p)}
-                      className={`text-left rounded-2xl bg-surface border border-line p-2.5 flex flex-col justify-between gap-2 shadow-sm hover:border-accent/70 active:scale-[0.98] ${
-                        outOfStock ? "opacity-50 cursor-not-allowed" : ""
+                      role="button"
+                      tabIndex={outOfStock ? -1 : 0}
+                      onClick={() => !outOfStock && addToCart(p)}
+                      onKeyDown={(e) => {
+                        if ((e.key === "Enter" || e.key === " ") && !outOfStock) {
+                          e.preventDefault();
+                          addToCart(p);
+                        }
+                      }}
+                      className={`relative text-left rounded-2xl bg-surface border border-line p-2.5 flex flex-col justify-between gap-2 shadow-sm hover:border-accent/70 active:scale-[0.98] cursor-pointer ${
+                        outOfStock ? "opacity-55 cursor-not-allowed" : ""
                       }`}
                     >
                       <div className="flex items-start gap-2">
@@ -401,6 +445,8 @@ export default function KasirPage() {
                           <img
                             src={p.photourl}
                             alt={p.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-11 h-11 rounded-lg object-cover border border-line shrink-0"
                           />
                         ) : (
@@ -408,7 +454,7 @@ export default function KasirPage() {
                             <Package className="w-5 h-5 text-muted" />
                           </div>
                         )}
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-1 pr-5">
                           <div className="text-xs sm:text-sm font-bold leading-snug line-clamp-2">
                             {p.name}
                           </div>
@@ -416,6 +462,20 @@ export default function KasirPage() {
                             {p.barcode}
                           </div>
                         </div>
+
+                        {hasAnyPhoto && (
+                          <button
+                            type="button"
+                            title="Lihat & Perbesar Foto Produk / Tempat Penyimpanan"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPhotoPreviewTarget(p);
+                            }}
+                            className="absolute top-2 right-2 p-1 rounded-lg bg-elevated border border-line text-muted hover:text-ink hover:border-accent"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-1 pt-1 border-t border-line/70">
@@ -434,7 +494,7 @@ export default function KasirPage() {
                           {outOfStock ? "Habis" : `${p.stock} ${p.unit}`}
                         </span>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -513,7 +573,6 @@ export default function KasirPage() {
               </div>
             )}
 
-            {/* Total & Metode Bayar */}
             <div className="border-t border-line pt-3 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold text-muted">
@@ -548,10 +607,12 @@ export default function KasirPage() {
                       Uang Diterima (Rp)
                     </label>
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
+                      inputMode="numeric"
                       value={paidAmount}
-                      onChange={(e) => setPaidAmount(e.target.value)}
+                      onChange={(e) =>
+                        setPaidAmount(e.target.value.replace(/[^\d]/g, ""))
+                      }
                       placeholder="Masukkan nominal bayar..."
                       className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm font-mono font-bold"
                     />
@@ -606,6 +667,11 @@ export default function KasirPage() {
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onScan={handleBarcodeScanned}
+      />
+
+      <PhotoPreviewModal
+        target={photoPreviewTarget}
+        onClose={() => setPhotoPreviewTarget(null)}
       />
 
       <ReceiptModal receipt={receipt} onClose={() => setReceipt(null)} />

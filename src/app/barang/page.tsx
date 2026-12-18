@@ -7,6 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Edit3,
+  Eye,
+  MapPin,
   Package,
   PackagePlus,
   Plus,
@@ -22,12 +24,18 @@ import {
 import { StockInModal, StockInTarget } from "@/components/StockInModal";
 import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
 import {
+  PhotoPreviewModal,
+  PhotoPreviewTarget,
+} from "@/components/PhotoPreviewModal";
+import {
   getCached,
   invalidateCache,
   setCached,
   subscribeCacheInvalidation,
 } from "@/lib/client-cache";
+import { mergeCategoryOptions } from "@/lib/catalog-presets";
 import { formatRupiah } from "@/lib/format";
+import { useHidScanner } from "@/lib/use-hid-scanner";
 
 interface ProductRow {
   id: number;
@@ -40,6 +48,7 @@ interface ProductRow {
   stock: number;
   minstock: number;
   photourl: string;
+  locationphotourl?: string;
 }
 
 interface ProductsResponse {
@@ -82,6 +91,8 @@ function BarangContent() {
     null
   );
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [photoPreviewTarget, setPhotoPreviewTarget] =
+    useState<PhotoPreviewTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductRow | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -154,7 +165,7 @@ function BarangContent() {
     if (!user) return;
     const timer = setTimeout(() => {
       loadProducts();
-    }, 180);
+    }, 120);
     return () => clearTimeout(timer);
   }, [user, loadProducts, lastSyncedAt]);
 
@@ -164,6 +175,21 @@ function BarangContent() {
       loadCategories();
     });
   }, [loadProducts, loadCategories]);
+
+  // Pendengar alat scanner fisik HID langsung saat di halaman Data Barang
+  useHidScanner({
+    enabled:
+      !formOpen &&
+      !stockInOpen &&
+      !scannerOpen &&
+      !deleteTarget &&
+      !photoPreviewTarget,
+    targetInputId: "kl-barang-search",
+    onScan: (code) => {
+      setQ(code);
+      setPage(1);
+    },
+  });
 
   const confirmDelete = async () => {
     if (!deleteTarget) return;
@@ -195,6 +221,7 @@ function BarangContent() {
     total: 0,
     totalPages: 1,
   };
+  const allCategories = mergeCategoryOptions(categories);
 
   return (
     <AppShell>
@@ -206,8 +233,8 @@ function BarangContent() {
             </h1>
             <p className="text-xs sm:text-sm text-muted">
               {isAdmin
-                ? "Kelola harga beli, harga jual, foto Google Drive, dan stok barang."
-                : "Cek harga jual, kode barcode, dan ketersediaan stok secara real-time."}
+                ? "Kelola harga beli, harga jual, foto produk & tempat penyimpanan, serta stok barang."
+                : "Cek harga jual, kode barcode, foto lokasi rak, dan stok secara real-time."}
             </p>
           </div>
           {isAdmin && (
@@ -244,13 +271,14 @@ function BarangContent() {
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-muted absolute left-3 top-2.5" />
               <input
+                id="kl-barang-search"
                 type="text"
                 value={q}
                 onChange={(e) => {
                   setQ(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Cari nama barang, kategori, atau barcode..."
+                placeholder="Scan barcode atau ketik nama barang..."
                 className="w-full rounded-xl bg-canvas border border-line pl-9 pr-3 py-2 text-sm"
               />
             </div>
@@ -274,7 +302,7 @@ function BarangContent() {
               className="rounded-xl bg-canvas border border-line px-3 py-1.5 text-xs font-medium"
             >
               <option value="ALL">Semua Kategori</option>
-              {categories.map((cat) => (
+              {allCategories.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>
@@ -324,7 +352,7 @@ function BarangContent() {
               <table className="fluid-table">
                 <thead>
                   <tr className="bg-elevated/70 text-left text-muted border-b border-line">
-                    <th>Barang</th>
+                    <th>Barang & Foto</th>
                     <th>Kategori</th>
                     <th className="text-center">Stok</th>
                     {isAdmin && <th className="text-right">Modal</th>}
@@ -336,23 +364,70 @@ function BarangContent() {
                   {items.map((item) => {
                     const low = item.stock <= item.minstock;
                     const empty = item.stock <= 0;
+                    const hasAnyPhoto = Boolean(
+                      item.photourl || item.locationphotourl
+                    );
                     return (
                       <tr key={item.id} className="hover:bg-elevated/40">
                         <td>
                           <div className="flex items-center gap-2.5">
-                            {item.photourl ? (
-                              <img
-                                src={item.photourl}
-                                alt={item.name}
-                                className="w-10 h-10 rounded-lg object-cover border border-line shrink-0"
-                              />
-                            ) : (
-                              <div className="w-10 h-10 rounded-lg bg-elevated border border-line flex items-center justify-center shrink-0">
+                            <button
+                              type="button"
+                              disabled={!hasAnyPhoto}
+                              onClick={() =>
+                                hasAnyPhoto && setPhotoPreviewTarget(item)
+                              }
+                              title={
+                                hasAnyPhoto
+                                  ? "Klik untuk perbesar foto produk & tempat penyimpanan"
+                                  : "Belum ada foto"
+                              }
+                              className={`relative w-11 h-11 rounded-lg border border-line overflow-hidden shrink-0 flex items-center justify-center bg-elevated ${
+                                hasAnyPhoto
+                                  ? "cursor-pointer hover:border-accent"
+                                  : "cursor-default"
+                              }`}
+                            >
+                              {item.photourl ? (
+                                <img
+                                  src={item.photourl}
+                                  alt={item.name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : item.locationphotourl ? (
+                                <img
+                                  src={item.locationphotourl}
+                                  alt={`Rak ${item.name}`}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
                                 <Package className="w-4 h-4 text-muted" />
-                              </div>
-                            )}
+                              )}
+                              {item.locationphotourl && (
+                                <span className="absolute bottom-0 right-0 bg-accent text-white p-0.5 rounded-tl-md">
+                                  <MapPin className="w-2.5 h-2.5" />
+                                </span>
+                              )}
+                            </button>
+
                             <div className="min-w-0">
-                              <div className="font-bold">{item.name}</div>
+                              <div className="font-bold flex items-center gap-1.5 flex-wrap">
+                                <span>{item.name}</span>
+                                {hasAnyPhoto && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPhotoPreviewTarget(item)}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-elevated border border-line text-[10px] font-semibold text-muted hover:text-ink"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Foto</span>
+                                  </button>
+                                )}
+                              </div>
                               <div className="text-[11px] text-muted font-mono">
                                 {item.barcode}
                               </div>
@@ -429,7 +504,6 @@ function BarangContent() {
             </div>
           )}
 
-          {/* Pagination */}
           {pagination.total > 0 && (
             <div className="px-4 py-3 border-t border-line flex items-center justify-between text-xs text-muted">
               <span>
@@ -468,6 +542,7 @@ function BarangContent() {
             onClose={() => setFormOpen(false)}
             onSaved={() => loadProducts(true)}
             initialProduct={editTarget}
+            existingCategories={categories}
           />
           <StockInModal
             open={stockInOpen}
@@ -487,7 +562,11 @@ function BarangContent() {
         }}
       />
 
-      {/* Custom Delete Confirm Modal */}
+      <PhotoPreviewModal
+        target={photoPreviewTarget}
+        onClose={() => setPhotoPreviewTarget(null)}
+      />
+
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="w-full max-w-sm bg-surface border border-line rounded-2xl p-5 shadow-2xl space-y-4">

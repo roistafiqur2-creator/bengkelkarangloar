@@ -1,9 +1,21 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Camera, Upload, X, Loader2, Image as ImageIcon } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Camera,
+  Upload,
+  X,
+  Loader2,
+  Image as ImageIcon,
+  MapPin,
+} from "lucide-react";
 import { compressImageToBase64 } from "@/lib/image-compress";
 import { invalidateCache } from "@/lib/client-cache";
+import {
+  DEFAULT_UNITS,
+  mergeCategoryOptions,
+} from "@/lib/catalog-presets";
+import { playScannerBeep, useHidScanner } from "@/lib/use-hid-scanner";
 import { useApp } from "./AppContext";
 import { BarcodeScannerModal } from "./BarcodeScannerModal";
 
@@ -18,6 +30,7 @@ export interface EditableProduct {
   stock: number;
   minstock: number;
   photourl: string;
+  locationphotourl?: string;
 }
 
 interface ProductFormModalProps {
@@ -25,87 +38,206 @@ interface ProductFormModalProps {
   onClose: () => void;
   onSaved: () => void;
   initialProduct?: EditableProduct | null;
+  existingCategories?: string[];
 }
 
-const DEFAULT_FORM: EditableProduct = {
-  barcode: "",
-  name: "",
-  category: "Sparepart",
-  unit: "Pcs",
-  buyprice: 0,
-  sellprice: 0,
-  stock: 0,
-  minstock: 5,
-  photourl: "",
-};
+function sanitizeDigits(raw: string): string {
+  return raw.replace(/[^\d]/g, "");
+}
 
 export function ProductFormModal({
   open,
   onClose,
   onSaved,
   initialProduct,
+  existingCategories = [],
 }: ProductFormModalProps) {
   const { showToast } = useApp();
   const isEdit = Boolean(initialProduct?.id);
 
-  const [form, setForm] = useState<EditableProduct>(DEFAULT_FORM);
+  const [barcode, setBarcode] = useState("");
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("Sparepart Lainnya");
+  const [customCategory, setCustomCategory] = useState("");
+  const [unit, setUnit] = useState("Pcs");
+  const [customUnit, setCustomUnit] = useState("");
+
+  // Simpan sebagai string agar angka 0 mudah dihapus & tidak terkunci
+  const [buypriceStr, setBuypriceStr] = useState("");
+  const [sellpriceStr, setSellpriceStr] = useState("");
+  const [stockStr, setStockStr] = useState("");
+  const [minstockStr, setMinstockStr] = useState("5");
+
+  const [photourl, setPhotourl] = useState("");
+  const [locationphotourl, setLocationphotourl] = useState("");
   const [supplier, setSupplier] = useState("");
   const [notes, setNotes] = useState("");
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const [uploadingProductPhoto, setUploadingProductPhoto] = useState(false);
+  const [uploadingLocationPhoto, setUploadingLocationPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const categoryOptions = mergeCategoryOptions(existingCategories);
+  const unitOptions = Array.from(new Set<string>([...DEFAULT_UNITS]));
 
   useEffect(() => {
     if (!open) return;
     if (initialProduct) {
-      setForm({
-        ...DEFAULT_FORM,
-        ...initialProduct,
-      });
+      setBarcode(initialProduct.barcode || "");
+      setName(initialProduct.name || "");
+
+      const initCat = initialProduct.category || "Sparepart Lainnya";
+      if (categoryOptions.includes(initCat)) {
+        setCategory(initCat);
+        setCustomCategory("");
+      } else {
+        setCategory("__CUSTOM__");
+        setCustomCategory(initCat);
+      }
+
+      const initUnit = initialProduct.unit || "Pcs";
+      if (unitOptions.includes(initUnit)) {
+        setUnit(initUnit);
+        setCustomUnit("");
+      } else {
+        setUnit("__CUSTOM__");
+        setCustomUnit(initUnit);
+      }
+
+      setBuypriceStr(
+        initialProduct.buyprice ? String(initialProduct.buyprice) : ""
+      );
+      setSellpriceStr(
+        initialProduct.sellprice ? String(initialProduct.sellprice) : ""
+      );
+      setStockStr(String(initialProduct.stock ?? 0));
+      setMinstockStr(String(initialProduct.minstock ?? 5));
+      setPhotourl(initialProduct.photourl || "");
+      setLocationphotourl(initialProduct.locationphotourl || "");
     } else {
-      setForm(DEFAULT_FORM);
+      setBarcode("");
+      setName("");
+      setCategory("Oli & Pelumas");
+      setCustomCategory("");
+      setUnit("Pcs");
+      setCustomUnit("");
+      setBuypriceStr("");
+      setSellpriceStr("");
+      setStockStr("");
+      setMinstockStr("5");
+      setPhotourl("");
+      setLocationphotourl("");
       setSupplier("");
       setNotes("");
+
+      // Auto-fokus ke kolom barcode agar alat scanner Indomaret bisa langsung tembak saat modal dibuka
+      setTimeout(() => {
+        barcodeInputRef.current?.focus();
+      }, 80);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialProduct]);
+
+  // Tangkap hasil scanner HID meski fokus tidak sedang di kolom barcode
+  useHidScanner({
+    enabled: open && !scannerOpen,
+    targetInputId: "kl-form-barcode",
+    onScan: (code) => {
+      setBarcode(code);
+      showToast(`Barcode terbaca: ${code}`, "success");
+      nameInputRef.current?.focus();
+    },
+  });
 
   if (!open) return null;
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const uploadToDrive = async (
+    file: File,
+    prefix: "produk" | "penyimpanan"
+  ) => {
+    const compressed = await compressImageToBase64(file);
+    compressed.fileName = `${prefix}-${Date.now()}-${compressed.fileName}`;
+    const res = await fetch("/api/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(compressed),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Gagal upload foto ke Google Drive.");
+    }
+    return String(data.url || "");
+  };
+
+  const handleProductPhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadingPhoto(true);
+    setUploadingProductPhoto(true);
     try {
-      const compressed = await compressImageToBase64(file);
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(compressed),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Gagal upload foto ke Google Drive.");
-      }
-      setForm((prev) => ({ ...prev, photourl: data.url || "" }));
-      showToast("Foto otomatis tersimpan di Google Drive!", "success");
+      const url = await uploadToDrive(file, "produk");
+      setPhotourl(url);
+      showToast("Foto produk tersimpan di Google Drive!", "success");
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : "Upload foto gagal.",
+        err instanceof Error ? err.message : "Upload foto produk gagal.",
         "error"
       );
     } finally {
-      setUploadingPhoto(false);
+      setUploadingProductPhoto(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleLocationPhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLocationPhoto(true);
+    try {
+      const url = await uploadToDrive(file, "penyimpanan");
+      setLocationphotourl(url);
+      showToast("Foto tempat penyimpanan tersimpan di Google Drive!", "success");
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Upload foto penyimpanan gagal.",
+        "error"
+      );
+    } finally {
+      setUploadingLocationPhoto(false);
       e.target.value = "";
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) {
+    const finalCategory =
+      category === "__CUSTOM__" ? customCategory.trim() : category;
+    const finalUnit = unit === "__CUSTOM__" ? customUnit.trim() : unit;
+    const sellprice = Number(sellpriceStr || 0);
+    const buyprice = Number(buypriceStr || 0);
+    const stock = Number(stockStr || 0);
+    const minstock = Number(minstockStr || 5);
+
+    if (!name.trim()) {
       showToast("Nama barang wajib diisi.", "error");
       return;
     }
-    if (form.sellprice <= 0) {
+    if (!finalCategory) {
+      showToast("Pilih atau isi kategori barang.", "error");
+      return;
+    }
+    if (!finalUnit) {
+      showToast("Pilih atau isi satuan barang.", "error");
+      return;
+    }
+    if (sellprice <= 0) {
       showToast("Harga jual harus lebih dari 0.", "error");
       return;
     }
@@ -118,15 +250,16 @@ export function ProductFormModal({
       const method = isEdit ? "PATCH" : "POST";
 
       const payload = {
-        barcode: String(form.barcode || "").trim(),
-        name: String(form.name || "").trim(),
-        category: String(form.category || "Sparepart").trim(),
-        unit: String(form.unit || "Pcs").trim(),
-        buyprice: Number(form.buyprice || 0),
-        sellprice: Number(form.sellprice || 0),
-        stock: Number(form.stock || 0),
-        minstock: Number(form.minstock || 5),
-        photourl: String(form.photourl || "").trim(),
+        barcode: barcode.trim(),
+        name: name.trim(),
+        category: finalCategory,
+        unit: finalUnit,
+        buyprice,
+        sellprice,
+        stock,
+        minstock,
+        photourl: photourl.trim(),
+        locationphotourl: locationphotourl.trim(),
         supplier: supplier.trim(),
         notes: notes.trim(),
       };
@@ -175,20 +308,30 @@ export function ProductFormModal({
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-4 space-y-3.5 max-h-[82vh] overflow-y-auto">
-            {/* Barcode */}
+          <form
+            onSubmit={handleSubmit}
+            className="p-4 space-y-3.5 max-h-[84vh] overflow-y-auto"
+          >
+            {/* Barcode — cegah Enter agar alat scanner tidak men-submit form */}
             <div>
               <label className="block text-xs font-semibold text-muted mb-1">
-                Kode / Barcode (kosongkan untuk kode otomatis BRG-...)
+                Kode / Barcode (Scan pakai alat scanner / kamera, atau kosongkan untuk otomatis)
               </label>
               <div className="flex gap-2">
                 <input
+                  id="kl-form-barcode"
+                  ref={barcodeInputRef}
                   type="text"
-                  value={form.barcode}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, barcode: e.target.value }))
-                  }
-                  placeholder="Scan atau ketik kode..."
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      playScannerBeep();
+                      nameInputRef.current?.focus();
+                    }
+                  }}
+                  placeholder="Tembak scanner ke sini atau tekan Kamera..."
                   className="flex-1 rounded-xl bg-canvas border border-line px-3 py-2 text-sm font-mono"
                 />
                 <button
@@ -197,7 +340,7 @@ export function ProductFormModal({
                   className="px-3 py-2 rounded-xl bg-elevated border border-line text-xs font-semibold flex items-center gap-1.5 hover:opacity-85"
                 >
                   <Camera className="w-4 h-4 text-accent" />
-                  <span className="hidden sm:inline">Scan</span>
+                  <span>Kamera</span>
                 </button>
               </div>
             </div>
@@ -208,65 +351,85 @@ export function ProductFormModal({
                 Nama Barang *
               </label>
               <input
+                ref={nameInputRef}
                 type="text"
                 required
-                value={form.name}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, name: e.target.value }))
-                }
+                value={name}
+                onChange={(e) => setName(e.target.value)}
                 placeholder="Contoh: Oli Yamalube Matic 0.8L"
                 className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm"
               />
             </div>
 
-            {/* Kategori & Satuan */}
+            {/* Kategori & Satuan Dropdown Seragam */}
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-muted mb-1">
-                  Kategori
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-muted">
+                  Kategori *
                 </label>
-                <input
-                  type="text"
-                  value={form.category}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, category: e.target.value }))
-                  }
-                  placeholder="Oli / Ban / Kampas / Baut"
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
                   className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm"
-                />
+                >
+                  {categoryOptions.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                  <option value="__CUSTOM__">+ Kategori Lainnya...</option>
+                </select>
+                {category === "__CUSTOM__" && (
+                  <input
+                    type="text"
+                    value={customCategory}
+                    onChange={(e) => setCustomCategory(e.target.value)}
+                    placeholder="Tulis nama kategori baru"
+                    className="w-full rounded-xl bg-canvas border border-line px-3 py-1.5 text-xs"
+                  />
+                )}
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-muted mb-1">
-                  Satuan
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-muted">
+                  Satuan *
                 </label>
-                <input
-                  type="text"
-                  value={form.unit}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, unit: e.target.value }))
-                  }
-                  placeholder="Pcs / Botol / Set"
+                <select
+                  value={unit}
+                  onChange={(e) => setUnit(e.target.value)}
                   className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm"
-                />
+                >
+                  {unitOptions.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                  <option value="__CUSTOM__">+ Satuan Lainnya...</option>
+                </select>
+                {unit === "__CUSTOM__" && (
+                  <input
+                    type="text"
+                    value={customUnit}
+                    onChange={(e) => setCustomUnit(e.target.value)}
+                    placeholder="Tulis satuan baru"
+                    className="w-full rounded-xl bg-canvas border border-line px-3 py-1.5 text-xs"
+                  />
+                )}
               </div>
             </div>
 
-            {/* Harga Beli & Harga Jual */}
+            {/* Harga Beli & Harga Jual (Angka 0 bisa dihapus bebas) */}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-muted mb-1">
                   Harga Beli / Modal (Rp)
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  value={form.buyprice ?? 0}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      buyprice: Math.max(0, Number(e.target.value || 0)),
-                    }))
-                  }
+                  type="text"
+                  inputMode="numeric"
+                  value={buypriceStr}
+                  onChange={(e) => setBuypriceStr(sanitizeDigits(e.target.value))}
+                  placeholder="0"
                   className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm font-mono"
                 />
               </div>
@@ -275,16 +438,12 @@ export function ProductFormModal({
                   Harga Jual (Rp) *
                 </label>
                 <input
-                  type="number"
-                  min={1}
+                  type="text"
+                  inputMode="numeric"
                   required
-                  value={form.sellprice || ""}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      sellprice: Math.max(0, Number(e.target.value || 0)),
-                    }))
-                  }
+                  value={sellpriceStr}
+                  onChange={(e) => setSellpriceStr(sanitizeDigits(e.target.value))}
+                  placeholder="0"
                   className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm font-mono"
                 />
               </div>
@@ -298,15 +457,11 @@ export function ProductFormModal({
                     Stok Masuk Awal
                   </label>
                   <input
-                    type="number"
-                    min={0}
-                    value={form.stock}
-                    onChange={(e) =>
-                      setForm((p) => ({
-                        ...p,
-                        stock: Math.max(0, Number(e.target.value || 0)),
-                      }))
-                    }
+                    type="text"
+                    inputMode="numeric"
+                    value={stockStr}
+                    onChange={(e) => setStockStr(sanitizeDigits(e.target.value))}
+                    placeholder="0"
                     className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm font-mono"
                   />
                 </div>
@@ -316,21 +471,17 @@ export function ProductFormModal({
                   Batas Peringatan Menipis
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  value={form.minstock}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      minstock: Math.max(0, Number(e.target.value || 0)),
-                    }))
-                  }
+                  type="text"
+                  inputMode="numeric"
+                  value={minstockStr}
+                  onChange={(e) => setMinstockStr(sanitizeDigits(e.target.value))}
+                  placeholder="5"
                   className="w-full rounded-xl bg-canvas border border-line px-3 py-2 text-sm font-mono"
                 />
               </div>
             </div>
 
-            {!isEdit && form.stock > 0 && (
+            {!isEdit && Number(stockStr || 0) > 0 && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-muted mb-1">
@@ -359,14 +510,14 @@ export function ProductFormModal({
               </div>
             )}
 
-            {/* Foto Google Drive */}
+            {/* 1. Foto Produk */}
             <div className="rounded-xl border border-line bg-canvas p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-muted">
-                  Foto Barang (Otomatis ke Google Drive)
+                  1. Foto Produk (Otomatis ke Google Drive)
                 </span>
                 <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand text-brand-fg text-xs font-semibold hover:opacity-90">
-                  {uploadingPhoto ? (
+                  {uploadingProductPhoto ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>Mengunggah...</span>
@@ -374,38 +525,86 @@ export function ProductFormModal({
                   ) : (
                     <>
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Pilih / Foto Kamera</span>
+                      <span>Upload Foto Produk</span>
                     </>
                   )}
                   <input
                     type="file"
                     accept="image/*"
                     className="hidden"
-                    disabled={uploadingPhoto}
-                    onChange={handlePhotoUpload}
+                    disabled={uploadingProductPhoto}
+                    onChange={handleProductPhotoUpload}
                   />
                 </label>
               </div>
 
               <div className="flex items-center gap-3">
-                {form.photourl ? (
+                {photourl ? (
                   <img
-                    src={form.photourl}
-                    alt="Preview"
-                    className="w-14 h-14 rounded-lg object-cover border border-line shrink-0"
+                    src={photourl}
+                    alt="Preview Produk"
+                    className="w-12 h-12 rounded-lg object-cover border border-line shrink-0"
                   />
                 ) : (
-                  <div className="w-14 h-14 rounded-lg bg-elevated border border-line flex items-center justify-center shrink-0">
+                  <div className="w-12 h-12 rounded-lg bg-elevated border border-line flex items-center justify-center shrink-0">
                     <ImageIcon className="w-5 h-5 text-muted" />
                   </div>
                 )}
                 <input
                   type="url"
-                  value={form.photourl}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, photourl: e.target.value }))
-                  }
-                  placeholder="Link foto Google Drive terisi otomatis..."
+                  value={photourl}
+                  onChange={(e) => setPhotourl(e.target.value)}
+                  placeholder="Link foto produk Google Drive..."
+                  className="flex-1 rounded-lg bg-surface border border-line px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* 2. Foto Tempat Penyimpanan / Rak */}
+            <div className="rounded-xl border border-line bg-canvas p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-muted">
+                  2. Foto Tempat Penyimpanan / Rak (Google Drive)
+                </span>
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-semibold hover:opacity-90">
+                  {uploadingLocationPhoto ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Mengunggah...</span>
+                    </>
+                  ) : (
+                    <>
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Upload Foto Rak</span>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingLocationPhoto}
+                    onChange={handleLocationPhotoUpload}
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center gap-3">
+                {locationphotourl ? (
+                  <img
+                    src={locationphotourl}
+                    alt="Preview Penyimpanan"
+                    className="w-12 h-12 rounded-lg object-cover border border-line shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-lg bg-elevated border border-line flex items-center justify-center shrink-0">
+                    <MapPin className="w-5 h-5 text-muted" />
+                  </div>
+                )}
+                <input
+                  type="url"
+                  value={locationphotourl}
+                  onChange={(e) => setLocationphotourl(e.target.value)}
+                  placeholder="Link foto tempat penyimpanan Google Drive..."
                   className="flex-1 rounded-lg bg-surface border border-line px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -421,7 +620,9 @@ export function ProductFormModal({
               </button>
               <button
                 type="submit"
-                disabled={saving || uploadingPhoto}
+                disabled={
+                  saving || uploadingProductPhoto || uploadingLocationPhoto
+                }
                 className="px-5 py-2 rounded-xl bg-brand text-brand-fg text-sm font-semibold hover:opacity-90 disabled:opacity-50"
               >
                 {saving
@@ -438,7 +639,11 @@ export function ProductFormModal({
       <BarcodeScannerModal
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        onScan={(code) => setForm((p) => ({ ...p, barcode: code }))}
+        onScan={(code) => {
+          setBarcode(code);
+          showToast(`Barcode terbaca: ${code}`, "success");
+          setTimeout(() => nameInputRef.current?.focus(), 60);
+        }}
       />
     </>
   );

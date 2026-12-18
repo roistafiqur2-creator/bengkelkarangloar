@@ -16,7 +16,6 @@ import {
   MoreHorizontal,
   Download,
   X,
-  PackagePlus,
 } from "lucide-react";
 import { useApp } from "./AppContext";
 import { invalidateCache } from "@/lib/client-cache";
@@ -86,12 +85,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/kasir", label: "Kasir", icon: ShoppingCart, show: true },
     { href: "/barang", label: "Data Barang", icon: Package, show: true },
     { href: "/riwayat", label: "Riwayat", icon: History, show: true },
-    {
-      href: "/barang?action=stockin",
-      label: "Barang Datang",
-      icon: PackagePlus,
-      show: isAdmin,
-    },
     { href: "/pengaturan", label: "Pengaturan", icon: Settings, show: isAdmin },
   ].filter((item) => item.show);
 
@@ -121,14 +114,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {navItems.map((item) => {
             const Icon = item.icon;
             const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname === item.href.split("?")[0] &&
-                  !item.href.includes("?");
+              item.href === "/" ? pathname === "/" : pathname === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={true}
                 className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium ${
                   active
                     ? "bg-brand text-brand-fg shadow-sm"
@@ -258,13 +249,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {mobilePrimary.map((item) => {
           const Icon = item.icon;
           const active =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname === item.href.split("?")[0];
+            item.href === "/" ? pathname === "/" : pathname === item.href;
           return (
             <Link
               key={item.href}
               href={item.href}
+              prefetch={true}
               className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium ${
                 active ? "text-brand font-bold" : "text-muted"
               }`}
@@ -300,22 +290,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <div className="grid grid-cols-2 gap-2">
               {isAdmin && (
-                <>
-                  <Link
-                    href="/barang?action=stockin"
-                    className="flex items-center gap-2.5 p-3 rounded-xl bg-elevated border border-line text-sm font-medium"
-                  >
-                    <PackagePlus className="w-4 h-4 text-accent" />
-                    <span>Barang Datang</span>
-                  </Link>
-                  <Link
-                    href="/pengaturan"
-                    className="flex items-center gap-2.5 p-3 rounded-xl bg-elevated border border-line text-sm font-medium"
-                  >
-                    <Settings className="w-4 h-4 text-brand" />
-                    <span>Pengaturan</span>
-                  </Link>
-                </>
+                <Link
+                  href="/pengaturan"
+                  className="flex items-center gap-2.5 p-3 rounded-xl bg-elevated border border-line text-sm font-medium"
+                >
+                  <Settings className="w-4 h-4 text-brand" />
+                  <span>Pengaturan</span>
+                </Link>
               )}
               <button
                 type="button"

@@ -1,5 +1,9 @@
-import { Pool, PoolClient, neon } from "@neondatabase/serverless";
+import { Pool, PoolClient, neon, neonConfig } from "@neondatabase/serverless";
 import bcrypt from "bcryptjs";
+
+// Gunakan HTTP fetch berlatensi rendah untuk semua pool.query() tunggal,
+// sementara pool.connect() tetap memakai WebSocket untuk transaksi atomik.
+neonConfig.poolQueryViaFetch = true;
 
 function getDatabaseUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -15,7 +19,7 @@ declare global {
   // eslint-disable-next-line no-var
   var __klPool: Pool | undefined;
   // eslint-disable-next-line no-var
-  var __klSchemaPromise: Promise<void> | undefined;
+  var __klSchemaV2Promise: Promise<void> | undefined;
 }
 
 export function getPool(): Pool {
@@ -52,13 +56,35 @@ export async function withTransaction<T>(
 }
 
 export async function ensureSchema(): Promise<void> {
-  if (!global.__klSchemaPromise) {
-    global.__klSchemaPromise = runSafeMigration().catch((err) => {
-      global.__klSchemaPromise = undefined;
+  if (!global.__klSchemaV2Promise) {
+    global.__klSchemaV2Promise = verifyOrMigrateSchema().catch((err) => {
+      global.__klSchemaV2Promise = undefined;
       throw err;
     });
   }
-  return global.__klSchemaPromise;
+  return global.__klSchemaV2Promise;
+}
+
+async function verifyOrMigrateSchema(): Promise<void> {
+  const pool = getPool();
+  // Cek ringan 1 query apakah skema versi terbaru sudah terpasang
+  try {
+    const check = await pool.query<{ exists: number }>(
+      `SELECT 1 AS exists
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'products'
+         AND column_name = 'locationphotourl'
+       LIMIT 1`
+    );
+    if (check.rows.length > 0) {
+      return;
+    }
+  } catch {
+    // lanjut jalankan migrasi lengkap
+  }
+
+  await runSafeMigration();
 }
 
 async function runSafeMigration(): Promise<void> {
@@ -87,9 +113,12 @@ async function runSafeMigration(): Promise<void> {
         stock INTEGER NOT NULL DEFAULT 0,
         minstock INTEGER NOT NULL DEFAULT 5,
         photourl TEXT NOT NULL DEFAULT '',
+        locationphotourl TEXT NOT NULL DEFAULT '',
         updatedat TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         createdat TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS locationphotourl TEXT NOT NULL DEFAULT '';
 
       CREATE INDEX IF NOT EXISTS idxproductsbarcode ON products (barcode);
       CREATE INDEX IF NOT EXISTS idxproductsname ON products (LOWER(name));
