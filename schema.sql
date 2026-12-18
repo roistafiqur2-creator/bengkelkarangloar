@@ -1,0 +1,83 @@
+-- SKEMA DATABASE NEON POSTGRESQL — BENGKEL KARANG LOAR
+-- Aplikasi juga menjalankan migrasi aman ini secara otomatis saat pertama kali diakses.
+-- File ini disediakan sebagai referensi jika Anda ingin menjalankan manual di Neon SQL Editor.
+
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  username VARCHAR(60) UNIQUE NOT NULL,
+  passwordhash TEXT NOT NULL,
+  fullname VARCHAR(120) NOT NULL,
+  role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'kasir')),
+  isactive BOOLEAN NOT NULL DEFAULT TRUE,
+  createdat TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS products (
+  id SERIAL PRIMARY KEY,
+  barcode VARCHAR(80) UNIQUE NOT NULL,
+  name VARCHAR(160) NOT NULL,
+  category VARCHAR(80) NOT NULL DEFAULT 'Umum',
+  unit VARCHAR(30) NOT NULL DEFAULT 'Pcs',
+  buyprice INTEGER NOT NULL DEFAULT 0,
+  sellprice INTEGER NOT NULL DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT 0,
+  minstock INTEGER NOT NULL DEFAULT 5,
+  photourl TEXT NOT NULL DEFAULT '',
+  updatedat TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  createdat TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idxproductsbarcode ON products (barcode);
+CREATE INDEX IF NOT EXISTS idxproductsname ON products (LOWER(name));
+CREATE INDEX IF NOT EXISTS idxproductscategory ON products (category);
+
+CREATE TABLE IF NOT EXISTS stockin (
+  id SERIAL PRIMARY KEY,
+  refcode VARCHAR(40) UNIQUE NOT NULL,
+  productid INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  productname VARCHAR(160) NOT NULL,
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  buyprice INTEGER NOT NULL DEFAULT 0,
+  supplier VARCHAR(120) NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  userid INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  username VARCHAR(60) NOT NULL DEFAULT '',
+  createdat TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idxstockincreated ON stockin (createdat DESC);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id SERIAL PRIMARY KEY,
+  invoiceno VARCHAR(40) UNIQUE NOT NULL,
+  totalamount INTEGER NOT NULL DEFAULT 0,
+  totalcost INTEGER NOT NULL DEFAULT 0,
+  paymentmethod VARCHAR(20) NOT NULL DEFAULT 'TUNAI',
+  paidamount INTEGER NOT NULL DEFAULT 0,
+  changeamount INTEGER NOT NULL DEFAULT 0,
+  cashierid INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cashiername VARCHAR(120) NOT NULL DEFAULT '',
+  createdat TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idxtransactionscreated ON transactions (createdat DESC);
+
+CREATE TABLE IF NOT EXISTS transactionitems (
+  id SERIAL PRIMARY KEY,
+  transactionid INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  productid INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  barcode VARCHAR(80) NOT NULL,
+  productname VARCHAR(160) NOT NULL,
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  buyprice INTEGER NOT NULL DEFAULT 0,
+  sellprice INTEGER NOT NULL DEFAULT 0,
+  subtotal INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idxtxitemsid ON transactionitems (transactionid);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key VARCHAR(80) PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updatedat TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
