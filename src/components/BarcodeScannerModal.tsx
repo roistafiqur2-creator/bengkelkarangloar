@@ -22,6 +22,12 @@ interface NativeBarcodeDetectorConstructor {
   getSupportedFormats?: () => Promise<string[]>;
 }
 
+interface Html5ScannerLike {
+  getState?: () => number;
+  stop: () => Promise<void>;
+  clear: () => void;
+}
+
 const DESIRED_NATIVE_FORMATS = [
   "ean_13",
   "ean_8",
@@ -32,6 +38,80 @@ const DESIRED_NATIVE_FORMATS = [
   "itf",
   "qr_code",
 ];
+
+async function safeStopScanner(scanner: Html5ScannerLike | null): Promise<void> {
+  if (!scanner) return;
+  try {
+    // State 2 = SCANNING, 3 = PAUSED di Html5QrcodeScannerState
+    const state =
+      typeof scanner.getState === "function" ? scanner.getState() : 2;
+    if (state === 2 || state === 3) {
+      await scanner.stop();
+    }
+  } catch {
+    // abaikan error sinkron/asinkron jika kamera sudah berhenti
+  }
+  try {
+    scanner.clear();
+  } catch {
+    // abaikan error clear DOM
+  }
+}
+
+async function normalizePhotoForScan(file: File): Promise<File> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        let { width, height } = img;
+        if (width <= maxDim && height <= maxDim) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            resolve(new File([blob], "scan.jpg", { type: "image/jpeg" }));
+          },
+          "image/jpeg",
+          0.92
+        );
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
 
 export function BarcodeScannerModal({
   open,
@@ -50,7 +130,6 @@ export function BarcodeScannerModal({
   const trackRef = useRef<MediaStreamTrack | null>(null);
   const handledRef = useRef(false);
 
-  // Simpan callback terbaru di ref agar kamera TIDAK pernah restart saat induk re-render
   const onCloseRef = useRef(onClose);
   const onScanRef = useRef(onScan);
   onCloseRef.current = onClose;
@@ -69,17 +148,18 @@ export function BarcodeScannerModal({
     let cancelled = false;
     let stream: MediaStream | null = null;
     let rafTimer: number | null = null;
-    let html5Scanner: {
-      stop: () => Promise<void>;
-      clear: () => void;
-    } | null = null;
+    let html5Scanner: Html5ScannerLike | null = null;
 
     const finishWithCode = (raw: string) => {
       const code = raw.trim();
       if (!code || handledRef.current || cancelled) return;
       handledRef.current = true;
       playScannerBeep();
-      onScanRef.current(code);
+      try {
+        onScanRef.current(code);
+      } catch {
+        // guard parent callback
+      }
       onCloseRef.current();
     };
 
@@ -110,7 +190,11 @@ export function BarcodeScannerModal({
           }
         }
 
-        if (canUseNative && DetectorCtor && navigator.mediaDevices?.getUserMedia) {
+        if (
+          canUseNative &&
+          DetectorCtor &&
+          navigator.mediaDevices?.getUserMedia
+        ) {
           setUsingNativeVideo(true);
           setModeLabel("Kamera HD Aktif — Arahkan ke barcode");
 
@@ -186,7 +270,7 @@ export function BarcodeScannerModal({
           return;
         }
 
-        // Fallback universal tanpa qrbox pemotong resolusi
+        // Fallback universal (termasuk iPhone Safari/Chrome iOS)
         setUsingNativeVideo(false);
         setModeLabel("Kamera Aktif — Arahkan ke barcode");
 
@@ -213,19 +297,15 @@ export function BarcodeScannerModal({
         await scanner.start(
           { facingMode: "environment" },
           {
-            fps: 12,
-            videoConstraints: {
-              facingMode: "environment",
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-            },
+            fps: 10,
           },
           (decodedText) => {
             if (handledRef.current || cancelled) return;
-            scanner
-              .stop()
-              .catch(() => {})
-              .finally(() => finishWithCode(decodedText));
+            const current = html5Scanner;
+            html5Scanner = null;
+            safeStopScanner(current).finally(() => {
+              finishWithCode(decodedText);
+            });
           },
           () => {
             // ignore miss frame
@@ -236,6 +316,8 @@ export function BarcodeScannerModal({
           const msg =
             err instanceof Error
               ? err.message
+              : typeof err === "string"
+              ? err
               : "Tidak dapat mengakses kamera live. Gunakan tombol Jepret Foto Barcode di bawah.";
           setErrorMsg(msg);
         }
@@ -250,15 +332,16 @@ export function BarcodeScannerModal({
         clearTimeout(rafTimer);
       }
       if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
+        try {
+          stream.getTracks().forEach((t) => t.stop());
+        } catch {
+          // ignore
+        }
       }
       trackRef.current = null;
-      if (html5Scanner) {
-        html5Scanner
-          .stop()
-          .then(() => html5Scanner?.clear())
-          .catch(() => {});
-      }
+      const toStop = html5Scanner;
+      html5Scanner = null;
+      void safeStopScanner(toStop);
     };
   }, [open]);
 
@@ -279,14 +362,15 @@ export function BarcodeScannerModal({
   const handlePhotoCaptureScan = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
+    const rawFile = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
+    if (!rawFile) return;
 
     setScanningFile(true);
     setErrorMsg("");
     try {
-      // 1. Coba native BarcodeDetector pada gambar penuh resolusi asli HP
+      const file = await normalizePhotoForScan(rawFile);
+
       const DetectorCtor = (
         window as unknown as {
           BarcodeDetector?: NativeBarcodeDetectorConstructor;
@@ -310,11 +394,10 @@ export function BarcodeScannerModal({
             return;
           }
         } catch {
-          // lanjut coba html5-qrcode
+          // lanjut ke fallback html5-qrcode
         }
       }
 
-      // 2. Fallback scanFileV2 html5-qrcode
       const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import(
         "html5-qrcode"
       );
@@ -332,7 +415,11 @@ export function BarcodeScannerModal({
         ],
       });
       const res = await fileScanner.scanFileV2(file, false);
-      fileScanner.clear();
+      try {
+        fileScanner.clear();
+      } catch {
+        // ignore clear error
+      }
       if (res?.decodedText) {
         handledRef.current = true;
         playScannerBeep();
@@ -404,7 +491,6 @@ export function BarcodeScannerModal({
                   autoPlay
                   className="w-full max-h-[320px] object-cover"
                 />
-                {/* Garis bantu bidik tanpa memotong resolusi gambar */}
                 <div className="pointer-events-none absolute inset-x-8 top-1/2 -translate-y-1/2 h-24 border-2 border-amber-400/80 rounded-xl shadow-[0_0_0_9999px_rgba(0,0,0,0.28)]">
                   <div className="absolute inset-x-2 top-1/2 h-[2px] bg-rose-500/80" />
                 </div>
