@@ -149,7 +149,7 @@ export function ProductFormModal({
     onScan: (code) => {
       setBarcode(code);
       showToast(`Barcode terbaca: ${code}`, "success");
-      nameInputRef.current?.focus();
+      setTimeout(() => nameInputRef.current?.focus(), 40);
     },
   });
 
@@ -312,10 +312,10 @@ export function ProductFormModal({
             onSubmit={handleSubmit}
             className="p-4 space-y-3.5 max-h-[84vh] overflow-y-auto"
           >
-            {/* Barcode — cegah Enter agar alat scanner tidak men-submit form */}
+            {/* Barcode — cegah Enter/Tab agar alat scanner tidak men-submit form */}
             <div>
               <label className="block text-xs font-semibold text-muted mb-1">
-                Kode / Barcode (Scan pakai alat scanner / kamera, atau kosongkan untuk otomatis)
+                Kode / Barcode (kosongkan untuk kode otomatis BRG-...)
               </label>
               <div className="flex gap-2">
                 <input
@@ -325,13 +325,13 @@ export function ProductFormModal({
                   value={barcode}
                   onChange={(e) => setBarcode(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" || e.keyCode === 13) {
                       e.preventDefault();
                       playScannerBeep();
                       nameInputRef.current?.focus();
                     }
                   }}
-                  placeholder="Tembak scanner ke sini atau tekan Kamera..."
+                  placeholder="Scan pakai alat scanner atau tombol Kamera..."
                   className="flex-1 rounded-xl bg-canvas border border-line px-3 py-2 text-sm font-mono"
                 />
                 <button
@@ -343,6 +343,9 @@ export function ProductFormModal({
                   <span>Kamera</span>
                 </button>
               </div>
+              <p className="text-[11px] text-muted mt-1">
+                Siap scan: arahkan alat scanner langsung ke barcode kemasan, atau klik Kamera (mendukung semua barcode pabrik &amp; foto).
+              </p>
             </div>
 
             {/* Nama */}

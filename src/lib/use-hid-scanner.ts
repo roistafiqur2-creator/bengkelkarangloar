@@ -27,13 +27,14 @@ export function playScannerBeep() {
 interface UseHidScannerOptions {
   enabled: boolean;
   onScan: (code: string) => void;
-  /** ID input pencarian/barcode khusus jika ingin juga dipicu saat tekan Enter */
+  /** ID input pencarian/barcode khusus jika ingin juga dipicu saat tekan Enter/Tab */
   targetInputId?: string;
 }
 
 /**
  * Listener global untuk alat scanner barcode fisik (USB / Bluetooth HID ala kasir minimarket).
- * Menangkap ketikan cepat scanner meskipun pengguna belum mengklik kolom pencarian.
+ * Menangkap ketikan cepat scanner meskipun pengguna belum mengklik kolom pencarian,
+ * serta menangani akhiran Enter maupun Tab.
  */
 export function useHidScanner({
   enabled,
@@ -64,11 +65,16 @@ export function useHidScanner({
       if (isOtherInput) return;
 
       const now = Date.now();
+      const isEndKey =
+        e.key === "Enter" ||
+        e.key === "Tab" ||
+        e.keyCode === 13 ||
+        e.keyCode === 9;
 
-      if (e.key === "Enter" || e.key === "Tab") {
+      if (isEndKey) {
         if (isTargetInput && target instanceof HTMLInputElement) {
           const val = target.value.trim();
-          if (val.length >= 2 && e.key === "Enter") {
+          if (val.length >= 2) {
             e.preventDefault();
             bufferRef.current = "";
             playScannerBeep();
@@ -88,8 +94,15 @@ export function useHidScanner({
         return;
       }
 
-      if (!isTargetInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (now - lastKeyTimeRef.current > 180) {
+      if (
+        !isTargetInput &&
+        e.key &&
+        e.key.length === 1 &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        if (now - lastKeyTimeRef.current > 200) {
           bufferRef.current = "";
         }
         bufferRef.current += e.key;
@@ -97,7 +110,7 @@ export function useHidScanner({
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [enabled, targetInputId]);
 }
